@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Default Deny All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper Functions
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation Functions
+    function isValidUser(data) {
+      return data.keys().hasAll(['email', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'phoneNumbers', 'isFormal', 'syncedToCRM', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() <= 200
+        && data.phoneNumbers is list && data.phoneNumbers.size() <= 10 && (data.phoneNumbers.size() == 0 || data.phoneNumbers[0] is string)
+        && data.isFormal is bool
+        && data.syncedToCRM is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+    
+    function isValidRelative(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'relation'])
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() <= 200
+        && data.relation is string && data.relation.size() <= 100;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['ownerId', 'contactId', 'pipeline', 'stage', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.contactId is string && data.contactId.size() <= 128 && data.contactId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.pipeline is string && data.pipeline.size() <= 100
+        && data.stage is string && data.stage.size() <= 100
+        && data.status is string && data.status.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+    
+    function isValidTag(data) {
+       return data.keys().hasAll(['ownerId', 'name', 'pipeline'])
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() <= 100
+        && data.pipeline is string && data.pipeline.size() <= 100;
+    }
+
+    // Collections
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidId(userId) && isValidUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && request.auth.uid == userId && isValidId(userId) && isValidUser(incoming()) && incoming().updatedAt == request.time && incoming().createdAt == existing().createdAt;
+    }
+
+    match /contacts/{contactId} {
+      allow get: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(contactId) && isValidContact(incoming()) && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && existing().ownerId == request.auth.uid && isValidId(contactId) && isValidContact(incoming()) && incoming().updatedAt == request.time && incoming().createdAt == existing().createdAt && incoming().ownerId == existing().ownerId;
+      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      match /relatives/{relativeId} {
+        allow get: if isSignedIn() && existing().ownerId == request.auth.uid && get(/databases/$(database)/documents/contacts/$(contactId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isSignedIn() && isValidId(relativeId) && isValidRelative(incoming()) && exists(/databases/$(database)/documents/contacts/$(contactId)) && get(/databases/$(database)/documents/contacts/$(contactId)).data.ownerId == request.auth.uid;
+        allow update: if isSignedIn() && existing().ownerId == request.auth.uid && isValidId(relativeId) && isValidRelative(incoming()) && incoming().ownerId == existing().ownerId;
+        allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(taskId) && isValidTask(incoming()) && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && existing().ownerId == request.auth.uid && isValidId(taskId) && isValidTask(incoming()) && incoming().updatedAt == request.time && incoming().createdAt == existing().createdAt && incoming().ownerId == existing().ownerId;
+      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    match /tags/{tagId} {
+      allow get: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(tagId) && isValidTag(incoming());
+      allow update: if isSignedIn() && existing().ownerId == request.auth.uid && isValidId(tagId) && isValidTag(incoming()) && incoming().ownerId == existing().ownerId;
+      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+  }
+}
